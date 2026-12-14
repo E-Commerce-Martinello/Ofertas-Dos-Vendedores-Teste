@@ -8,10 +8,17 @@ const IndexPresenter = {
     _assinatura: '',
     pararSyncOfertas: null,
     _rankingSolicitado: '',
+    _ultimaTentativaRanking: 0,
     _aparenciaOuvindo: false,
     _selecaoManual: false,
     _destaqueAnterior: undefined,
     _avisosHoje: new Set(),
+    _compartilhamento:null,
+    _compartilhouAoMenosUmaVez:false,
+    _preparoToken:0,
+    _preparoTimer:null,
+    _preparandoChave:'',
+    _preparoFalha:null,
 
     async init() {
         Storage.verificarQuota();
@@ -37,6 +44,7 @@ const IndexPresenter = {
             else { this._syncFirebase(); if (!this.intervalo) this.intervalo = setInterval(() => this._tick(), 1000); }
         });
         await this._syncFirebase();
+        this._posicionarEntrada();
         this.pararSyncOfertas=Storage.escutarOfertas(ofertas => {
             this._aplicarOfertas(ofertas);
             this._assinatura=this._ativas().map(o=>String(o.id)).join(',');
@@ -44,6 +52,34 @@ const IndexPresenter = {
         // Identidade visual pública: atualizada em todos os celulares e computadores.
         this._carregarAparencia();
         // A assinatura do Firebase já notifica a cada alteração; evita consultas repetidas.
+    },
+
+    _posicionarEntrada() {
+        if(this._entradaPosicionada || !this.ofertaAtual)return;
+        this._entradaPosicionada=true;
+        const alvo=document.getElementById('areaGerarOferta');
+        const foto=document.getElementById('fotoProduto');
+        let cancelado=false,concluido=false,timer;
+        const cancelar=()=>{cancelado=true;limpar();};
+        const eventos=['pointerdown','touchstart','wheel','keydown'];
+        const limpar=()=>{
+            clearTimeout(timer);
+            foto?.removeEventListener('load',posicionar);
+            foto?.removeEventListener('error',posicionar);
+            eventos.forEach(e=>window.removeEventListener(e,cancelar));
+        };
+        const posicionar=()=>{
+            if(concluido)return;
+            concluido=true;limpar();
+            requestAnimationFrame(()=>{if(!cancelado)alvo?.scrollIntoView({block:'start',behavior:'instant'});});
+        };
+        eventos.forEach(e=>window.addEventListener(e,cancelar,{passive:true}));
+        if(!foto || foto.complete)posicionar();
+        else {
+            foto.addEventListener('load',posicionar,{once:true});
+            foto.addEventListener('error',posicionar,{once:true});
+            timer=setTimeout(posicionar,1800);
+        }
     },
 
     async _carregarAparencia() {
@@ -105,6 +141,11 @@ const IndexPresenter = {
             this._selecaoManual=false;
         this._destaqueAnterior=destaqueId;
         this.ofertaAtual = PortalPreferencias.inicial(ativas,RankingOfertas.liderAtivas(ativas),atual,this._selecaoManual,getHorarioBrasilia());
+        if(this._compartilhamento && !this._preparoValido(this.ofertaAtual,this._compartilhamento.matricula)){
+            this._compartilhamento=null;
+            this._preparoToken++;
+            this._preparoFalha=null;
+        }
         this._renderCatalogo(ativas);
         this._renderOferta(this.ofertaAtual);
         this._atualizarRanking(ativas);
@@ -112,9 +153,10 @@ const IndexPresenter = {
 
     _atualizarRanking(ativas) {
         const ids = ativas.map(o=>String(o.id)).sort().join(',');
-        if (ids === this._rankingSolicitado) return;
-        this._rankingSolicitado = ids;
         if (!ids) return;
+        if (ids === this._rankingSolicitado && Date.now()-this._ultimaTentativaRanking<60000) return;
+        this._rankingSolicitado = ids;
+        this._ultimaTentativaRanking = Date.now();
         RankingOfertas.carregar(ativas).then(() => {
             // Nunca aplicar resultado de um conjunto desatualizado.
             if (this._rankingSolicitado !== ids) return;
@@ -135,10 +177,9 @@ const IndexPresenter = {
         const escolhida=PortalPreferencias.destaque(ativas,getHorarioBrasilia());
         const cards=[];
         const mais=ativas.find(o=>String(o.id)===lider);
-        if(mais)cards.push({o:mais,selo:'★ MAIS ACIONADA'});
-        if(escolhida && String(escolhida.id)!==String(mais?.id))cards.push({o:escolhida,selo:'✦ DESTAQUE DO DIA'});
-        // Caso coincidam, exibir um único card com identificação combinada.
-        if(escolhida && mais && String(escolhida.id)===String(mais.id))cards[0].selo='★ MAIS ACIONADA · DESTAQUE DO DIA';
+        if(escolhida)cards.push({o:escolhida,selo:'✦ OFERTA EM DESTAQUE'});
+        if(mais && String(mais.id)!==String(escolhida?.id))cards.push({o:mais,selo:'★ MAIS ACIONADA'});
+        if(escolhida && mais && String(escolhida.id)===String(mais.id))cards[0].selo='✦ OFERTA EM DESTAQUE · ★ MAIS ACIONADA';
         const ids=new Set(cards.map(c=>String(c.o.id)));
         secao.hidden=ativas.length<2 && !cards.length;
         total.textContent=`${ativas.length} oferta${ativas.length===1?'':'s'} ${ativas.length===1?'disponível':'disponíveis'}`;
@@ -165,6 +206,12 @@ const IndexPresenter = {
         if (!oferta) return;
         this._selecaoManual = true;
         this.ofertaAtual = oferta;
+        this._compartilhamento=null;
+        this._compartilhouAoMenosUmaVez=false;
+        this._preparoToken++;
+        this._preparoFalha=null;
+        clearTimeout(this._preparoTimer);
+        this._fecharAlternativo();
         this._renderCatalogo(this._ativas());
         this._renderOferta(oferta);
         const botao=document.getElementById('btnEnviar');
@@ -184,7 +231,18 @@ const IndexPresenter = {
         document.getElementById('fotoProduto').src = oferta?.urlImagem || cfg.imagem;
         document.getElementById('cod').disabled = !oferta;
         btn.disabled = !oferta || this.enviando;
-        btn.querySelector('.btn-text').textContent = oferta ? 'GERAR E COMPARTILHAR ESTA OFERTA' : 'EM BREVE';
+        const codigo=document.getElementById('cod')?.value?.trim()||'';
+        const pronto=this._preparoValido(oferta,codigo);
+        const valida=Validators.matricula(codigo);
+        const falha=this._preparoFalha && this._preparoFalha.chave===this._chavePreparo(oferta,codigo);
+        const mensagem=!oferta?'EM BREVE':!valida?'DIGITE SUA MATRÍCULA':pronto
+            ?'GERAR E COMPARTILHAR ESTA OFERTA':falha?'TENTAR VALIDAR NOVAMENTE':'PREPARANDO OFERTA...';
+        btn.querySelector('.btn-text').textContent=mensagem;
+        // O botão só pode abrir o Web Share quando imagem + legenda + matrícula
+        // já estão prontos. Assim o clique abre o seletor Android sem await.
+        btn.disabled=!oferta || this.enviando || !valida || (!pronto&&!falha);
+        if(oferta && valida && !pronto && !this.enviando)
+            this._agendarPreparo(oferta,codigo);
         info.textContent = oferta ? titulo : 'EM BREVE';
         status.textContent = oferta ? '✅ OFERTA DISPONÍVEL' : '⏸️ SEM OFERTAS';
         status.className = `status-text ${oferta ? 'status-ativo' : 'status-embreve'}`;
@@ -198,6 +256,9 @@ const IndexPresenter = {
     },
 
     _tick() {
+        // Atualizar a oferta mais acionada quando voltar a conexão, inclusive no celular.
+        if(!document.hidden && this.ofertas.length && Date.now()-this._ultimaTentativaRanking>=60000)
+            this._atualizarRanking(this._ativas());
         const agora = getHorarioBrasilia();
         document.getElementById('infoHoraBrasilia').textContent = formatarBrasilia(agora);
         const atual = this._ativas(agora);
@@ -231,8 +292,17 @@ const IndexPresenter = {
     },
 
     validarMatriculaInput(input) {
-        input.value = input.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 5);
+        const anterior=input.value;
+        input.value=input.value.replace(/\D/g,'').replace(/^0+/,'').slice(0,5);
+        if(this._compartilhamento?.matricula!==input.value || anterior!==input.value){
+            this._compartilhamento=null;
+            this._preparoToken++;
+            this._preparoFalha=null;
+            clearTimeout(this._preparoTimer);
+            this._fecharAlternativo();
+        }
         this._atualizarBordaMatricula(input);
+        this._renderOferta(this.ofertaAtual);
     },
     _atualizarBordaMatricula(input) {
         const valido = Validators.matricula(input.value);
@@ -279,61 +349,177 @@ const IndexPresenter = {
         if(resolver)resolver(motivo);
     },
 
+    _preparoValido(oferta,matricula){
+        const p=this._compartilhamento;
+        return !!p&&!!oferta&&p.matricula===String(matricula||'')
+            &&p.ofertaId===String(oferta.id)&&p.textoOferta===String(oferta.textoOferta||'')
+            &&p.urlImagem===String(oferta.urlImagem||'')
+            &&p.linkProduto===String(oferta.linkProduto||'')
+            &&p.campanha===String(oferta.campanha||'')
+            &&Date.now()-p.criadoEm<5*60*1000;
+    },
+
+    _fecharAlternativo(){
+        const card=document.getElementById('compartilhamentoAlternativo');
+        if(card)card.hidden=true;
+    },
+    _abrirAlternativo(){
+        const card=document.getElementById('compartilhamentoAlternativo');
+        if(card){card.hidden=false;card.scrollIntoView({behavior:'smooth',block:'center'});}
+    },
+    async copiarTextoAlternativo(){
+        const txt=this._compartilhamento?.preparado?.texto;
+        if(!txt)return;
+        try{
+            if(!navigator.clipboard?.writeText)throw Error('SEM_CLIPBOARD');
+            await navigator.clipboard.writeText(txt);
+            UI.ok('Texto copiado! Cole como legenda da imagem no WhatsApp.');
+        }catch(_){UI.erro('Seu navegador não permitiu copiar automaticamente. Use outro navegador ou o compartilhamento nativo.');}
+    },
+    baixarImagemAlternativa(){
+        const arquivo=this._compartilhamento?.preparado?.file;
+        if(!arquivo)return;
+        const url=URL.createObjectURL(arquivo),link=document.createElement('a');
+        link.href=url;link.download=arquivo.name||'oferta.png';
+        document.body.appendChild(link);link.click();link.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),30000);
+        UI.ok('Imagem preparada. Anexe-a no WhatsApp e cole o texto.');
+    },
+    abrirWhatsAppAlternativo(){
+        if(!this._compartilhamento)return;
+        // O WhatsApp web não permite anexar arquivo pelo link wa.me.
+        // Exigir ação explícita: imagem baixada e legenda copiada manualmente.
+        window.open('https://wa.me/','_blank','noopener');
+    },
+
+    // O preparo é iniciado ao terminar de digitar a matrícula ou selecionar uma
+    // oferta. A chamada real ao menu nativo fica exclusivamente no clique.
+    _chavePreparo(oferta,matricula){
+        if(!oferta)return '';
+        return [oferta.id,matricula,oferta.urlImagem?.length||0,oferta.linkProduto,
+            oferta.textoOferta?.length||0,oferta.campanha].join('|');
+    },
+    _agendarPreparo(oferta,matricula,forcar=false){
+        if(!oferta||!Validators.matricula(matricula)||!oferta.urlImagem)return;
+        const chave=this._chavePreparo(oferta,matricula);
+        if(this._preparoValido(oferta,matricula)||this._preparandoChave===chave)return;
+        if(this._preparoFalha?.chave===chave && !forcar)return;
+        clearTimeout(this._preparoTimer);
+        const token=++this._preparoToken;
+        if(forcar)this._preparoFalha=null;
+        this._preparoTimer=setTimeout(()=>this._prepararAutomaticamente(oferta,matricula,chave,token),forcar?0:650);
+    },
+    _preparoAindaAtual(oferta,matricula,chave,token){
+        return token===this._preparoToken && this._chavePreparo(this.ofertaAtual,
+            document.getElementById('cod')?.value.trim())===chave;
+    },
+    async _prepararAutomaticamente(oferta,matricula,chave,token){
+        if(!this._preparoAindaAtual(oferta,matricula,chave,token))return;
+        this._preparandoChave=chave;
+        try{
+            // Primeiro confirmação pelo servidor. Falha não equivale a matrícula
+            // inexistente; nunca trocar silenciosamente um link de vendedor por genérico.
+            const ativo=await TelefonePortal.consultarMatricula(matricula);
+            if(!this._preparoAindaAtual(oferta,matricula,chave,token))return;
+            if(ativo!==true&&ativo!==false){
+                throw new Error('Não foi possível confirmar a matrícula. A conexão com o coletor está indisponível. Toque em TENTAR VALIDAR NOVAMENTE.');
+            }
+            if(ativo===true){
+                const continuar=await TelefonePortal.garantir(matricula);
+                if(!continuar)return;
+            }
+            if(!this._preparoAindaAtual(oferta,matricula,chave,token))return;
+            await CampanhasPortal.carregar().catch(e=>{
+                // Campanha individual válida dispensa a geral para não bloquear
+                // ofertas legítimas por uma consulta temporariamente indisponível.
+                if(!CampanhasPortal.slug(oferta.campanha))throw e;
+            });
+            if(!this._preparoAindaAtual(oferta,matricula,chave,token))return;
+            const link=LinkTrack.urlCompartilhavel(oferta,matricula,ativo===true);
+            const original=String(oferta.textoOferta||'');
+            if(original.includes('\uFFFD'))throw new Error('O texto da oferta contém caracteres corrompidos (�). Corrija os emojis no admin.');
+            const mensagem=formatarTexto(original,link,matricula);
+            const preparado=await API.prepararCompartilhamento(mensagem,oferta.urlImagem);
+            if(!this._preparoAindaAtual(oferta,matricula,chave,token))return;
+            if(ativo===false) {
+                // Mantém o aviso de não vendedor existente antes de disponibilizar
+                // o botão. O link usado é o padrão sem atribuição.
+                await this._avisarNaoVendedor(matricula);
+                if(!this._preparoAindaAtual(oferta,matricula,chave,token))return;
+            }
+            this._compartilhouAoMenosUmaVez=false;
+            this._compartilhamento={
+                matricula,ofertaId:String(oferta.id),textoOferta:original,
+                urlImagem:String(oferta.urlImagem),linkProduto:String(oferta.linkProduto||''),
+                campanha:String(oferta.campanha||''),criadoEm:Date.now(),preparado,ativo:ativo===true
+            };
+            this._preparoFalha=null;
+            Storage.salvarUltimaMatricula(matricula);
+        }catch(e){
+            if(this._preparoAindaAtual(oferta,matricula,chave,token)){
+                const codigo=String(e?.message||'');
+                this._preparoFalha={chave,mensagem:codigo};
+                UI.erro(codigo.startsWith('IMAGEM_OFERTA_')
+                    ?'Não foi possível preparar o banner desta oferta. Confira a imagem ou a conexão.'
+                    :codigo||'Não foi possível preparar a oferta. Tente novamente.');
+                console.warn('Preparo da oferta não concluído:',codigo);
+            }
+        }finally{
+            if(this._preparandoChave===chave)this._preparandoChave='';
+            if(token===this._preparoToken)this._renderOferta(this.ofertaAtual);
+        }
+    },
+
+    // O clique chama o Web Share SINCRONAMENTE, já com arquivo e texto prontos.
     async enviar() {
-        if (this.enviando) return;
-        const oferta = this.ofertaAtual;
-        if (!oferta || !isOfertaAtiva(oferta, getHorarioBrasilia())) {
-            UI.erro('Esta oferta não está mais disponível. Selecione outra.');
-            this._aplicarOfertas(this.ofertas);
+        if(this.enviando)return;
+        const oferta=this.ofertaAtual;
+        if(!oferta||!isOfertaAtiva(oferta,getHorarioBrasilia())){
+            UI.erro('Esta oferta não está mais disponível. Selecione outra.');return;
+        }
+        const codigo=document.getElementById('cod')?.value.trim()||'';
+        if(!Validators.matricula(codigo)){
+            UI.erro('Digite uma matrícula válida (3 a 5 números).');return;
+        }
+        if(!this._preparoValido(oferta,codigo)){
+            this._preparoFalha=null;
+            this._agendarPreparo(oferta,codigo,true);
+            UI.ok('Consultando o cadastro e preparando a oferta. Aguarde o botão ficar disponível.');
+            this._renderOferta(oferta);
             return;
         }
-        const cod = document.getElementById('cod').value.trim();
-        if (!Validators.matricula(cod)) { UI.erro('Digite uma matrícula válida (3 a 5 números).'); return; }
-        const btn = document.getElementById('btnEnviar');
-        const texto = btn.querySelector('.btn-text');
-        this.enviando = true;
-        btn.disabled = true;
-        texto.textContent = 'PREPARANDO...';
-        try {
-            // A classificação vem da planilha do ambiente, por consulta pública sem dados pessoais.
-            // Em caso de falha de rede, NUNCA presumimos que uma matrícula esteja ativa.
-            const vendedorAtivo = await TelefonePortal.consultarMatricula(cod);
-            // O aviso será exibido depois de preparar a mensagem, imediatamente antes do compartilhamento.
-            if(vendedorAtivo!==true&&vendedorAtivo!==false)UI.erro('Não foi possível verificar a matrícula. Por segurança, será usado o link padrão da Martinello.');
-            if (vendedorAtivo === true) {
-                const continuar = await TelefonePortal.garantir(cod);
-                if (!continuar) return;
+        const btn=document.getElementById('btnEnviar');
+        let share;
+        try{
+            // IMPORTANTE: este é o PRIMEIRO método assíncrono acionado no
+            // clique; não aguardar Apps Script/Firebase/analytics antes dele.
+            share=API.compartilharPreparado(this._compartilhamento.preparado);
+        }catch(e){
+            console.warn('Web Share indisponível:',e);
+            this._abrirAlternativo();
+            UI.erro('Não foi possível compartilhar imagem e texto juntos neste navegador. Use as opções abaixo para anexar manualmente.');
+            return;
+        }
+        this.enviando=true;
+        btn.disabled=true;
+        // Início do compartilhamento, não confirmação de envio.
+        if(this._compartilhamento.ativo===true){
+            Promise.resolve().then(()=>AnalyticsService.registrarInicio(oferta,codigo))
+                .catch(e=>console.warn('Rastreamento indisponível:',e));
+            Promise.resolve().then(()=>API.rastrear(codigo,getBrowserName()))
+                .catch(()=>{});
+        }
+        try{
+            await share;
+            this._compartilhouAoMenosUmaVez=true;
+            this._fecharAlternativo();
+        }catch(e){
+            if(e?.name!=='AbortError'){
+                this._abrirAlternativo();
+                UI.erro('O compartilhamento com imagem não foi concluído. Tente de novo ou use as opções manuais.');
             }
-            Storage.salvarUltimaMatricula(cod);
-            // Não compartilhar com campanha indefinida ou configuração remota indisponível.
-            await CampanhasPortal.carregar();
-            const link = LinkTrack.urlCompartilhavel(oferta,cod,vendedorAtivo===true);
-            const msg = formatarTexto(oferta.textoOferta, link, cod);
-            // Não atribuir acesso de não vendedor aos rankings de vendedores ativos.
-            if(vendedorAtivo===true){
-                const registro = AnalyticsService.registrarInicio(oferta, cod)
-                    .catch(e => { console.warn('Telemetria: erro inesperado:', e); return false; });
-                await API.rastrear(cod, getBrowserName());
-                await Promise.race([registro, new Promise(resolve => setTimeout(resolve, 1200))]);
-            }
-            if(vendedorAtivo===false) {
-                const resultadoAviso=await this._avisarNaoVendedor(cod);
-                if(resultadoAviso==='tempo') {
-                    // O Web Share precisa de um gesto real do usuário. Não tente abrir
-                    // automaticamente uma janela após 20 s de espera.
-                    UI.ok('Aviso fechado. Toque novamente em GERAR E COMPARTILHAR para enviar a oferta.');
-                    return;
-                }
-            }
-            await API.compartilhar(msg, oferta.urlImagem || 'img/produto.png');
-        } catch (e) {
-            console.error('Falha na preparação do compartilhamento:', e);
-            const mensagem=String(e?.message||'');
-            if(/campanha|rastreio|URL HTTPS oficial|destino precisa|API pública/i.test(mensagem))
-                UI.erro(mensagem);
-            else UI.erro('Não foi possível preparar a mensagem. Tente novamente.');
-        } finally {
-            this.enviando = false;
+        }finally{
+            this.enviando=false;
             this._renderOferta(this.ofertaAtual);
         }
     }

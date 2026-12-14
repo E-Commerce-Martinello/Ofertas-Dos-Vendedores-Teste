@@ -76,7 +76,7 @@ const AdminSync = {
     GoogleSheetsService._leituras?.clear();GoogleSheetsService._snapshots?.clear();
   },
   exigirEdicao(){
-    if(!this.capacidades?.edicaoCompleta)throw new Error('A edição segura depende do backend v1.6.19. Instale e valide a API de homologação antes de salvar.');
+    if(!this.capacidades?.edicaoCompleta)throw new Error('A edição segura depende do backend v1.6.19. Instale e valide a API deste ambiente antes de salvar.');
   },
   async aplicar(r){
     if(!r||r.versao!=='1.6.19'||!r.revisions||!r.dados)throw new Error('Resposta de sincronização inválida.');

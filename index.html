@@ -2,6 +2,8 @@
 <html lang="pt-br">
 <head>
     <meta charset="UTF-8">
+    <meta name="martinello-build" content="1.6.21-destaque-20261119">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Portal do Vendedor - Martinello</title>
 
@@ -94,13 +96,17 @@
                     try { localStorage.removeItem(k); } catch(e2){}
                 });
             }
-            // Limpar cache de versões antigas automaticamente
-            if (localStorage.getItem('cacheVersion') !== '1.6.3') {
-                ['ofertasMartinello','ofertaAtiva','configTelaEmBreve'].forEach(function(k){
-                    try { localStorage.removeItem(k); } catch(e){}
-                });
-                try { localStorage.setItem('cacheVersion','1.6.3'); } catch(e){}
-            }
+            // Atualização v1.6.20-fix2-20261119: renova só a vitrine local, sem apagar temas,
+            // matrícula anterior, solicitações de telefone ou sessão do admin.
+            try {
+                var chaveVersao='martCacheVersion_OFICIAL';
+                if(localStorage.getItem(chaveVersao)!=='1.6.20-fix2-20261119'){
+                    ['mart_OFICIAL_ofertasMartinello','mart_OFICIAL_ofertaAtiva'].forEach(function(k){
+                        localStorage.removeItem(k);
+                    });
+                    localStorage.setItem(chaveVersao,'1.6.20-fix2-20261119');
+                }
+            }catch(_err){}
         })();
     </script>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;700;800&display=swap" rel="stylesheet">
@@ -385,7 +391,14 @@
 #avisoNaoVendedor button{touch-action:manipulation}
 #avisoNaoVendedor button:focus-visible{outline:3px solid #236cd0;border-radius:6px}
 body.dark-mode #avisoNaoVendedor{background:#382e1d;color:#ffedc9;border-color:#e9b65d}
-</style></head>
+</style><style>
+      #compartilhamentoAlternativo[hidden]{display:none!important}
+      #compartilhamentoAlternativo{margin:16px 0;padding:16px;border:2px solid #c72a36;background:#fff8f8;color:#333;border-radius:13px;text-align:left}
+      #compartilhamentoAlternativo .alternativa-acoes{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+      #compartilhamentoAlternativo button{border:0;background:#c72a36;color:white;padding:12px 14px;border-radius:9px;font:700 12px Arial;cursor:pointer}
+      #compartilhamentoAlternativo p{font-size:13px;line-height:1.6;margin:5px 0}
+      body.dark-mode #compartilhamentoAlternativo{background:#393033;color:#fff}
+    </style></head>
 <body>
 
 <header class="header">
@@ -408,12 +421,12 @@ body.dark-mode #avisoNaoVendedor{background:#382e1d;color:#ffedc9;border-color:#
         <h2 id="tituloPagina">DISPARO EM ANDAMENTO!</h2>
 
         <div class="image-container">
-            <img id="fotoProduto" class="product-image" src="img/produto.png" alt="Produto" loading="lazy">
+            <img id="fotoProduto" class="product-image" src="img/produto.png" alt="Produto" loading="eager">
         </div>
 
         <div id="mensagemEmBreve" class="mensagem-embreve"></div>
 
-        <div class="input-group">
+        <div class="input-group" id="areaGerarOferta" style="scroll-margin-top:24px">
             <i class="fas fa-tag input-icon"></i>
             <input
                 type="text"
@@ -425,6 +438,16 @@ body.dark-mode #avisoNaoVendedor{background:#382e1d;color:#ffedc9;border-color:#
                 maxlength="5"
                 autocomplete="off">
         </div>
+
+<section id="compartilhamentoAlternativo" hidden role="region" aria-label="Compartilhar oferta manualmente">
+        <strong>Seu navegador não conseguiu anexar a imagem automaticamente.</strong>
+        <p>Use estas opções: salve a imagem, copie o texto e anexe a imagem no WhatsApp. Cole o texto na legenda antes de enviar.</p>
+        <div class="alternativa-acoes">
+          <button type="button" onclick="IndexPresenter.baixarImagemAlternativa()">1. BAIXAR IMAGEM</button>
+          <button type="button" onclick="IndexPresenter.copiarTextoAlternativo()">2. COPIAR TEXTO</button>
+          <button type="button" onclick="IndexPresenter.abrirWhatsAppAlternativo()">3. ABRIR WHATSAPP</button>
+        </div>
+      </section>
 
         <button class="btn-primary" onclick="enviar()" id="btnEnviar">
             <span class="btn-text">GERAR E ENVIAR NO WHATSAPP</span>
@@ -488,23 +511,24 @@ body.dark-mode #avisoNaoVendedor{background:#382e1d;color:#ffedc9;border-color:#
     <script src="https://www.gstatic.com/firebasejs/9.0.2/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.0.2/firebase-database-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.0.2/firebase-auth-compat.js"></script>
-    <script src="shared/config.js?v=1.6.18"></script>
-    <script src="shared/utils.js"></script>
-    <script src="model/firebase-config.js?v=1.6.18"></script>
-    <script src="model/appearance.js?v=1.6.18"></script>
-    <script src="model/campanhas.js?v=1.6.19-20261119b"></script>
-    <script src="model/link-track.js?v=1.6.19-utm2"></script>
-    <script src="model/analytics.js?v=1.6.18"></script>
-    <script src="model/ranking-ofertas.js?v=1.6.18"></script>
-    <script src="shared/telefones.js?v=1.6.19"></script>
-    <script src="model/telefone-portal.js?v=1.6.19"></script>
-    <script src="model/horario.js"></script>
-    <script src="model/storage.js?v=1.6.18"></script>
-    <script src="model/validators.js?v=1.6.18"></script>
-    <script src="view/ui.js?v=1.6.18"></script>
-    <script src="presenter/api.js"></script>
-    <script src="shared/portal-preferencias.js?v=1.6.19-fix2"></script>
-<script src="presenter/index-presenter.js?v=1.6.19-utm2"></script>
+    <script src="shared/config.js?v=1.6.20-fix2-20261119"></script>
+    <script src="shared/utils.js?v=1.6.20-fix2-20261119"></script>
+    <script src="model/firebase-config.js?v=1.6.20-fix2-20261119"></script>
+    <script src="model/appearance.js?v=1.6.20-fix2-20261119"></script>
+    <script src="model/coletor-publico.js?v=1.6.21-coletor1"></script>
+    <script src="model/campanhas.js?v=1.6.21-coletor1"></script>
+    <script src="model/link-track.js?v=1.6.20-fix2-20261119"></script>
+    <script src="model/analytics.js?v=1.6.20-fix2-20261119"></script>
+    <script src="model/ranking-ofertas.js?v=1.6.21-coletor1"></script>
+    <script src="shared/telefones.js?v=1.6.20-fix2-20261119"></script>
+    <script src="model/telefone-portal.js?v=1.6.21-coletor1"></script>
+    <script src="model/horario.js?v=1.6.20-fix2-20261119"></script>
+    <script src="model/storage.js?v=1.6.20-fix2-20261119"></script>
+    <script src="model/validators.js?v=1.6.20-fix2-20261119"></script>
+    <script src="view/ui.js?v=1.6.20-fix2-20261119"></script>
+    <script src="presenter/api.js?v=1.6.20-fix2-20261119"></script>
+    <script src="shared/portal-preferencias.js?v=1.6.20-fix2-20261119"></script>
+<script src="presenter/index-presenter.js?v=1.6.21-destaque1"></script>
 <aside id="avisoNaoVendedor" hidden aria-labelledby="avisoNaoVendedorTitulo">
 <button type="button" class="aviso-fechar" aria-label="Fechar aviso e continuar" onclick="IndexPresenter.fecharAvisoNaoVendedor()">×</button>
 <div role="status" aria-live="polite">
@@ -514,5 +538,6 @@ body.dark-mode #avisoNaoVendedor{background:#382e1d;color:#ffedc9;border-color:#
 </div>
 <button id="avisoNaoVendedorContinuar" type="button" class="aviso-continuar" onclick="IndexPresenter.fecharAvisoNaoVendedor()">ENTENDI, CONTINUAR</button>
 </aside>
+<script src="shared/auto-update.js?v=1.6.20-fix2-20261119"></script>
 </body>
 </html>

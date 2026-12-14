@@ -19,43 +19,48 @@ const API = {
         } catch { /* rastreio é best-effort */ }
     },
 
-    async compartilhar(texto, imagemUrl) {
-        // Tentar Web Share API com imagem
-        try {
-            let file = null;
-
-            if (imagemUrl && imagemUrl.startsWith('data:')) {
-                // Base64 — converter para Blob sem fetch() (fetch de data: falha no GitHub Pages)
-                const partes = imagemUrl.split(',');
-                const mime   = partes[0].match(/:(.*?);/)[1];
-                const bytes  = atob(partes[1]);
-                const arr    = new Uint8Array(bytes.length);
-                for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
-                file = new File([arr], 'oferta.png', { type: mime });
-
-            } else if (imagemUrl && imagemUrl.startsWith('http')) {
-                // URL normal — fetch padrão
-                const res  = await fetch(imagemUrl);
-                const blob = await res.blob();
-                file = new File([blob], 'oferta.png', { type: blob.type });
-            }
-            // Se urlImagem vazia ou inválida, compartilha só o texto
-
-            if (file && navigator.share && navigator.canShare?.({ files: [file] })) {
-                await navigator.share({ files: [file], text: texto });
-                return { metodo: 'share-com-imagem' };
-            }
-
-            if (navigator.share) {
-                await navigator.share({ text: texto });
-                return { metodo: 'share-sem-imagem' };
-            }
-        } catch (e) {
-            console.warn('⚠️ Web Share falhou:', e.message, '— abrindo WhatsApp');
+    async prepararCompartilhamento(texto, imagemUrl) {
+        const src=String(imagemUrl||'').trim();
+        if(!src)throw new Error('IMAGEM_OFERTA_AUSENTE');
+        let blob;
+        const match=/^data:(image\/(?:png|jpeg|jpg|gif|webp));base64,/i.exec(src);
+        if(match){
+            const mime=match[1].toLowerCase().replace('jpg','jpeg');
+            let decodificado;
+            try { decodificado=atob(src.slice(match[0].length)); }
+            catch(_){throw new Error('IMAGEM_OFERTA_CORROMPIDA');}
+            const bytes=new Uint8Array(decodificado.length);
+            for(let i=0;i<decodificado.length;i++)bytes[i]=decodificado.charCodeAt(i);
+            blob=new Blob([bytes],{type:mime});
+        }else if(/^https:\/\//i.test(src)||/^img\//i.test(src)){
+            const r=await fetch(src,{cache:'no-store'});
+            if(!r.ok)throw new Error('IMAGEM_OFERTA_INDISPONIVEL');
+            blob=await r.blob();
+        }else{
+            throw new Error('IMAGEM_OFERTA_INVALIDA');
         }
-
-        // Fallback universal
-        window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank');
-        return { metodo: 'whatsapp' };
+        if(!blob.size || !/^image\/(?:jpeg|png|gif|webp)$/i.test(blob.type))
+            throw new Error('IMAGEM_OFERTA_INVALIDA');
+        const extensao=blob.type==='image/jpeg'?'jpg':blob.type.slice(6);
+        const arquivo=new File([blob],'oferta.'+extensao,{type:blob.type});
+        return {texto:String(texto||''),file:arquivo};
     },
+
+    compartilharPreparado(preparado) {
+        if(!preparado?.file)throw new Error('IMAGEM_OFERTA_AUSENTE');
+        if(typeof navigator.share!=='function' || typeof navigator.canShare!=='function' ||
+           !navigator.canShare({files:[preparado.file]})){
+            throw new Error('COMPARTILHAMENTO_IMAGEM_NAO_SUPORTADO');
+        }
+        // O Android recebe arquivo + texto no MESMO compartilhamento nativo,
+        // chamado diretamente na ativação do botão, sem awaits anteriores.
+        return navigator.share({files:[preparado.file],text:preparado.texto})
+            .then(()=>({metodo:'share-com-imagem'}));
+    },
+
+    // Compatibilidade com outros componentes que usam a API antiga.
+    async compartilhar(texto,imagemUrl) {
+        const preparado=await this.prepararCompartilhamento(texto,imagemUrl);
+        return this.compartilharPreparado(preparado);
+    }
 };
